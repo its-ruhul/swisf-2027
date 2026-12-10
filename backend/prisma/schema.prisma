@@ -1,0 +1,574 @@
+// SWISF 2027 database schema.
+// Money is stored as integer paise (INR minor units). All timestamps are UTC.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  EVENT_MANAGER
+  REGISTRATION_MANAGER
+  FINANCE_MANAGER
+  USER
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  REGISTRATION_CLOSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum RegistrationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  NOT_REQUIRED
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum RegistrationType {
+  INDIVIDUAL
+  TEAM
+}
+
+enum TeamMemberRole {
+  LEADER
+  MEMBER
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  CONFIRMED
+  DECLINED
+  SPAM
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum PaymentPurpose {
+  EVENT_REGISTRATION
+  WORKSHOP_REGISTRATION
+}
+
+// ─────────────────────────── Accounts ───────────────────────────
+
+model User {
+  id              String    @id @default(uuid()) @db.Uuid
+  fullName        String
+  email           String    @unique
+  phone           String?
+  passwordHash    String
+  role            UserRole  @default(USER)
+  institution     String?
+  department      String?
+  isEmailVerified Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  failedLogins    Int       @default(0)
+  lockedUntil     DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  refreshTokens         RefreshToken[]
+  emailTokens           EmailToken[]
+  registrations         Registration[]
+  workshopRegistrations WorkshopRegistration[]
+  ledTeams              Team[]                 @relation("TeamLeader")
+  teamMemberships       TeamMember[]
+  payments              Payment[]
+  certificates          Certificate[]
+  auditLogs             AuditLog[]
+
+  @@index([role])
+}
+
+/// Opaque refresh tokens; only the SHA-256 hash is stored. Tokens rotated
+/// from the same login share a familyId so reuse revokes the whole family.
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  familyId   String    @db.Uuid
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?   @db.Uuid
+  userAgent  String?
+  ip         String?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model EmailToken {
+  id        String            @id @default(uuid()) @db.Uuid
+  userId    String            @db.Uuid
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+// ─────────────────────────── Events ───────────────────────────
+
+model Event {
+  id                String      @id @default(uuid()) @db.Uuid
+  title             String
+  slug              String      @unique
+  summary           String?
+  description       String
+  category          String
+  bannerImage       String?
+  venue             String?
+  startDate         DateTime
+  endDate           DateTime
+  registrationStart DateTime?
+  registrationEnd   DateTime?
+  /// Fee in paise. 0 means free.
+  registrationFee   Int         @default(0)
+  currency          String      @default("INR")
+  /// null means unlimited. For team events this counts teams.
+  maxParticipants   Int?
+  isTeamEvent       Boolean     @default(false)
+  minTeamSize       Int         @default(1)
+  maxTeamSize       Int         @default(1)
+  rules             String?
+  status            EventStatus @default(DRAFT)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  registrations Registration[]
+  teams         Team[]
+  scheduleItems ScheduleItem[]
+
+  @@index([status, startDate])
+  @@index([category])
+}
+
+model Registration {
+  id                 String             @id @default(uuid()) @db.Uuid
+  registrationNumber String             @unique
+  userId             String             @db.Uuid
+  eventId            String             @db.Uuid
+  registrationType   RegistrationType
+  teamId             String?            @db.Uuid
+  paymentStatus      PaymentStatus
+  registrationStatus RegistrationStatus @default(PENDING)
+  /// Participant details captured at registration time (institution, year, etc.)
+  details            Json?
+  idempotencyKey     String?            @unique
+  amount             Int                @default(0)
+  cancelledAt        DateTime?
+  confirmedAt        DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  event        Event         @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  team         Team?         @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  payments     Payment[]
+  certificates Certificate[]
+
+  // Partial unique indexes (one active registration per user per event, and
+  // per team) are added in the migration SQL because Prisma cannot express them.
+  @@index([eventId, registrationStatus])
+  @@index([teamId])
+  @@index([userId])
+}
+
+model Team {
+  id        String   @id @default(uuid()) @db.Uuid
+  teamName  String
+  teamCode  String   @unique
+  leaderId  String   @db.Uuid
+  eventId   String   @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  leader       User          @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: Restrict)
+  event        Event         @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  members       TeamMember[]
+  registrations Registration[]
+
+  @@unique([eventId, teamName])
+  @@index([leaderId])
+}
+
+model TeamMember {
+  id         String         @id @default(uuid()) @db.Uuid
+  teamId     String         @db.Uuid
+  userId     String         @db.Uuid
+  memberRole TeamMemberRole @default(MEMBER)
+  createdAt  DateTime       @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([teamId, userId])
+  @@index([userId])
+}
+
+// ─────────────────────────── Workshops ───────────────────────────
+
+model Workshop {
+  id          String      @id @default(uuid()) @db.Uuid
+  title       String
+  slug        String      @unique
+  description String
+  speakerId   String?     @db.Uuid
+  venue       String?
+  startTime   DateTime
+  endTime     DateTime
+  /// Fee in paise. 0 means free.
+  fee         Int         @default(0)
+  currency    String      @default("INR")
+  capacity    Int?
+  status      EventStatus @default(DRAFT)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  speaker       Speaker?               @relation(fields: [speakerId], references: [id], onDelete: SetNull)
+  registrations WorkshopRegistration[]
+  scheduleItems ScheduleItem[]
+
+  @@index([status, startTime])
+}
+
+model WorkshopRegistration {
+  id                 String             @id @default(uuid()) @db.Uuid
+  registrationNumber String             @unique
+  userId             String             @db.Uuid
+  workshopId         String             @db.Uuid
+  paymentStatus      PaymentStatus
+  registrationStatus RegistrationStatus @default(PENDING)
+  idempotencyKey     String?            @unique
+  amount             Int                @default(0)
+  cancelledAt        DateTime?
+  confirmedAt        DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  workshop Workshop  @relation(fields: [workshopId], references: [id], onDelete: Restrict)
+  payments Payment[]
+
+  @@index([workshopId, registrationStatus])
+  @@index([userId])
+}
+
+// ─────────────────────────── Content ───────────────────────────
+
+model Speaker {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  designation  String?
+  organization String?
+  biography    String?
+  profileImage String?
+  socialLinks  Json?
+  displayOrder Int      @default(0)
+  isPublished  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  workshops     Workshop[]
+  scheduleItems ScheduleItem[]
+
+  @@index([isPublished, displayOrder])
+}
+
+model ScheduleItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  startTime   DateTime
+  endTime     DateTime
+  venue       String?
+  category    String?
+  speakerId   String?  @db.Uuid
+  eventId     String?  @db.Uuid
+  workshopId  String?  @db.Uuid
+  isPublished Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  speaker  Speaker?  @relation(fields: [speakerId], references: [id], onDelete: SetNull)
+  event    Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  workshop Workshop? @relation(fields: [workshopId], references: [id], onDelete: SetNull)
+
+  @@index([isPublished, startTime])
+}
+
+/// Partner categories shown on /sponsors ("Coming soon" until announced).
+model SponsorTier {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String   @unique
+  icon         String?
+  accent       String?
+  displayOrder Int      @default(0)
+  isAnnounced  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sponsors  Sponsor[]
+  enquiries SponsorshipEnquiry[]
+}
+
+model Sponsor {
+  id           String   @id @default(uuid()) @db.Uuid
+  name         String
+  logo         String
+  website      String?
+  tierId       String?  @db.Uuid
+  displayOrder Int      @default(0)
+  isPublished  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tier SponsorTier? @relation(fields: [tierId], references: [id], onDelete: SetNull)
+
+  @@index([isPublished, displayOrder])
+}
+
+model GalleryItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  title        String
+  imageUrl     String
+  category     String?
+  displayOrder Int      @default(0)
+  isPublished  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([isPublished, displayOrder])
+}
+
+model Announcement {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String
+  description String
+  link        String?
+  publishAt   DateTime  @default(now())
+  expiresAt   DateTime?
+  isPublished Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([isPublished, publishAt])
+}
+
+/// Key/value settings the public site reads (countdown, contacts, socials).
+model SiteSetting {
+  key       String   @id
+  value     Json
+  isPublic  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+}
+
+// ─────────────────────── Leads (public forms) ───────────────────────
+
+/// Replaces the hero "Register Interest" Google Form.
+model InterestRegistration {
+  id              String     @id @default(uuid()) @db.Uuid
+  referenceNumber String     @unique
+  fullName        String
+  email           String     @unique
+  phone           String?
+  category        String
+  organisation    String?
+  city            String?
+  state           String?
+  message         String?
+  consent         Boolean
+  status          LeadStatus @default(NEW)
+  submissions     Int        @default(1)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([status, createdAt])
+}
+
+/// Replaces the Project Sunray schools mailto.
+model SchoolRegistration {
+  id               String     @id @default(uuid()) @db.Uuid
+  referenceNumber  String     @unique
+  schoolName       String
+  board            String?
+  address          String?
+  city             String
+  state            String
+  contactName      String
+  contactRole      String?
+  email            String
+  phone            String
+  expectedStudents Int?
+  gradeRange       String?
+  message          String?
+  status           LeadStatus @default(NEW)
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@unique([email, schoolName])
+  @@index([status, createdAt])
+}
+
+/// Replaces the "Become a Sponsor" Google Form.
+model SponsorshipEnquiry {
+  id              String     @id @default(uuid()) @db.Uuid
+  referenceNumber String     @unique
+  organisation    String
+  contactName     String
+  email           String
+  phone           String?
+  website         String?
+  tierId          String?    @db.Uuid
+  budgetRange     String?
+  message         String?
+  status          LeadStatus @default(NEW)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  tier SponsorTier? @relation(fields: [tierId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+}
+
+model ContactMessage {
+  id        String     @id @default(uuid()) @db.Uuid
+  name      String
+  email     String
+  subject   String
+  message   String
+  status    LeadStatus @default(NEW)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  @@index([status, createdAt])
+}
+
+// ─────────────────────────── Payments ───────────────────────────
+
+model Payment {
+  id                     String         @id @default(uuid()) @db.Uuid
+  userId                 String         @db.Uuid
+  purpose                PaymentPurpose
+  registrationId         String?        @db.Uuid
+  workshopRegistrationId String?        @db.Uuid
+  amount                 Int
+  currency               String         @default("INR")
+  gateway                String         @default("razorpay")
+  gatewayOrderId         String         @unique
+  gatewayPaymentId       String?        @unique
+  status                 PaymentStatus  @default(PENDING)
+  failureReason          String?
+  refundedAmount         Int            @default(0)
+  gatewayRefundId        String?
+  paidAt                 DateTime?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Restrict)
+  registration         Registration?         @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+  workshopRegistration WorkshopRegistration? @relation(fields: [workshopRegistrationId], references: [id], onDelete: Restrict)
+
+  // CHECK constraint (exactly one of registrationId / workshopRegistrationId)
+  // is added in the migration SQL.
+  @@index([registrationId])
+  @@index([workshopRegistrationId])
+  @@index([status, createdAt])
+}
+
+/// Processed gateway webhook events, for exactly-once handling.
+model PaymentWebhookEvent {
+  id          String   @id
+  event       String
+  processedAt DateTime @default(now())
+}
+
+// ─────────────────────────── Certificates ───────────────────────────
+
+model Certificate {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @db.Uuid
+  registrationId    String   @db.Uuid
+  certificateNumber String   @unique
+  certificateUrl    String
+  issuedAt          DateTime @default(now())
+  issuedById        String?  @db.Uuid
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  registration Registration @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+
+  /// Team events: one certificate per member of the registered team.
+  @@unique([registrationId, userId])
+  @@index([userId])
+}
+
+// ─────────────────────────── Operations ───────────────────────────
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+model EmailOutbox {
+  id          String       @id @default(uuid()) @db.Uuid
+  template    String
+  to          String
+  subject     String
+  html        String
+  text        String
+  status      OutboxStatus @default(PENDING)
+  attempts    Int          @default(0)
+  lastError   String?
+  nextAttempt DateTime     @default(now())
+  sentAt      DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([status, nextAttempt])
+}

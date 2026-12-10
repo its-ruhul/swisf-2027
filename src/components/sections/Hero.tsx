@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent } from 'react';
+import { useRef, useState, type PointerEvent } from 'react';
 import { motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from 'framer-motion';
 import { ArrowRight, CalendarDays, Landmark, MapPin } from 'lucide-react';
 import sunriseBanner from '../../assets/images/sunrise-banner.webp';
@@ -9,6 +9,8 @@ import GoldCloud from '../ornaments/GoldCloud';
 import { GoldDust } from '../ornaments/Particles';
 import StarField from '../ornaments/StarField';
 import Button from '../ui/Button';
+import { InterestModal } from '../forms/leadForms';
+import { apiEnabled } from '../../lib/api';
 import Countdown from '../ui/Countdown';
 import { Diamond } from '../ui/DividerLabel';
 import Marquee from '../ui/Marquee';
@@ -76,6 +78,7 @@ export default function Hero() {
     document.getElementById('welcome')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
 
+  const [interestOpen, setInterestOpen] = useState(false);
   const registerHref = 'https://docs.google.com/forms/d/e/1FAIpQLSdiSSxW1asiCMmIvWgwXst9Wi8NQkeZfdRyw1hNryG2iFBqkg/viewform?usp=publish-editor';
   const priorityAttrs = { fetchpriority: 'high' };
 
@@ -234,9 +237,15 @@ export default function Hero() {
             animate="show"
             className="mt-[clamp(14px,2.4vh,36px)] flex flex-wrap gap-3 sm:gap-4"
           >
-            <Button href={registerHref} variant="sun" size="lg" icon={ArrowRight} className={compactOnPhones}>
-              {hero.register.label}
-            </Button>
+            {apiEnabled ? (
+              <Button onClick={() => setInterestOpen(true)} variant="sun" size="lg" icon={ArrowRight} className={compactOnPhones}>
+                {hero.register.label}
+              </Button>
+            ) : (
+              <Button href={registerHref} variant="sun" size="lg" icon={ArrowRight} className={compactOnPhones}>
+                {hero.register.label}
+              </Button>
+            )}
             <Button to={hero.explore.to} variant="glass" size="lg" className={compactOnPhones}>
               {hero.explore.label}
             </Button>
@@ -296,6 +305,7 @@ export default function Hero() {
         itemClassName="text-[11px] font-medium uppercase tracking-[0.3em] text-cream/80 sm:text-[12px]"
         diamondClassName="bg-gold"
       />
+      {apiEnabled && <InterestModal open={interestOpen} onClose={() => setInterestOpen(false)} />}
     </section>
   );
 }

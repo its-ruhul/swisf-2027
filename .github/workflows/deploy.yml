@@ -36,6 +36,9 @@ jobs:
       - name: Build project
         # base_path is the site's path, e.g. /swisf-2027 (empty on a custom domain)
         run: npm run build -- --base=${{ steps.pages.outputs.base_path }}/
+        env:
+          # Optional repository variable. Empty keeps the original static behaviour (Google Forms, mailto).
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
       - name: Open direct links in the app
         # Pages can't rewrite URLs, but it serves 404.html for unknown paths, and the app routes by the URL
         run: cp dist/index.html dist/404.html

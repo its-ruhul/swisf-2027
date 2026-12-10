@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 import { Mail, Quote, School } from 'lucide-react';
 import sunriseCircle from '../../assets/images/sunrise-circle.webp';
@@ -14,6 +14,8 @@ import GoldCloud from '../ornaments/GoldCloud';
 import { GoldDust } from '../ornaments/Particles';
 import Seigaiha from '../ornaments/Seigaiha';
 import Button from '../ui/Button';
+import { SchoolModal } from '../forms/leadForms';
+import { apiEnabled } from '../../lib/api';
 import DividerLabel from '../ui/DividerLabel';
 import IconCircle from '../ui/IconCircle';
 import Reveal from '../ui/Reveal';
@@ -78,6 +80,7 @@ function SunriseCircle() {
 /** Project Sunray — The Next Generation (E-Cell's Project Sunray). One screen tall on desktop. */
 export default function NextGeneration() {
   const { heading, lead, body, journeyLabel, quote, schools } = nextGeneration;
+  const [schoolOpen, setSchoolOpen] = useState(false);
   return (
     <section aria-labelledby="sunray-heading" className="panel relative flex min-h-panel flex-col overflow-hidden bg-cream">
       <Seigaiha background="#FAF6EE" className="opacity-25" />
@@ -133,13 +136,20 @@ export default function NextGeneration() {
             </div>
             {/* phones: under the text, lined up with it; desktop: on the right */}
             <div className="relative mt-5 pl-[72px] lg:mt-0 lg:shrink-0 lg:pl-0">
-              <Button href={mailto(schools.register.subject)} variant="sun" icon={Mail} iconPosition="left">
-                {schools.register.label}
-              </Button>
+              {apiEnabled ? (
+                <Button onClick={() => setSchoolOpen(true)} variant="sun" icon={School} iconPosition="left">
+                  {schools.register.label}
+                </Button>
+              ) : (
+                <Button href={mailto(schools.register.subject)} variant="sun" icon={Mail} iconPosition="left">
+                  {schools.register.label}
+                </Button>
+              )}
             </div>
           </div>
         </Reveal>
       </div>
+      {apiEnabled && <SchoolModal open={schoolOpen} onClose={() => setSchoolOpen(false)} />}
     </section>
   );
 }

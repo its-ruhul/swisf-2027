@@ -255,3 +255,16 @@ auspicious cloud and the Northeast hills (`src/components/ornaments/Motif.tsx`).
   anything else (`background-position`, `stroke-dashoffset`, shapes inside an SVG, `<animateMotion>`) repaints on the main thread every
   frame, as long as it runs and even when it is off screen. `usePauseOffscreen` stops the loops in a section or SVG while it is out of view.
 
+---
+
+## 9. Backend (optional)
+
+`backend/` holds the API for the site: native forms instead of the Google Forms and mailto links, a live partner logo wall, and (when the organisers are ready) event and workshop registration, payments, certificates and an admin dashboard. See **[backend/README.md](backend/README.md)**.
+
+The website does not need it. It switches on only when it is built with `VITE_API_URL` set:
+
+```bash
+VITE_API_URL=https://api.your-domain.in npm run build
+```
+
+For GitHub Pages, add a repository **variable** (Settings → Secrets and variables → Actions → Variables) named `VITE_API_URL`; the deploy workflow passes it to the build. Leave it unset and the site behaves exactly as before.
