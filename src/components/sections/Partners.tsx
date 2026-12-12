@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { Download, Handshake, Mail, Phone } from 'lucide-react';
-import { partners, partnersPage } from '../../data/partners';
+import { partners as staticPartners, partnersPage } from '../../data/partners';
 import { site } from '../../data/site';
 import { PatternBorder, PeachCloud, PlumBlossom } from '../ornaments/Decor';
 import GoldCloud from '../ornaments/GoldCloud';
@@ -8,6 +9,9 @@ import { FallingPetals, GoldDust } from '../ornaments/Particles';
 import Seigaiha from '../ornaments/Seigaiha';
 import StarField from '../ornaments/StarField';
 import Button from '../ui/Button';
+import { SponsorModal } from '../forms/leadForms';
+import { useApiPartners } from '../../hooks/useApiPartners';
+import { apiEnabled } from '../../lib/api';
 import DividerLabel from '../ui/DividerLabel';
 import IconCircle from '../ui/IconCircle';
 import Reveal, { RevealItem } from '../ui/Reveal';
@@ -17,6 +21,9 @@ import SectionHeading from '../ui/SectionHeading';
 /** Our Partners: co-organised by BSE, partner categories (coming soon), collaborate banner and logo wall. */
 export default function Partners() {
   const p = partnersPage;
+  const [sponsorOpen, setSponsorOpen] = useState(false);
+  // Published sponsors from the API when it is configured; otherwise the list in data/partners.ts.
+  const partners = useApiPartners() ?? staticPartners;
   return (
     <section aria-labelledby="partners-heading" className="relative overflow-hidden bg-cream">
       <Seigaiha background="#FAF6EE" className="opacity-25" />
@@ -88,14 +95,20 @@ export default function Partners() {
               <p className="eyebrow text-saffron-bright">{p.collaborate.eyebrow}</p>
               <h2 className="mt-3 text-2xl font-medium text-cream sm:text-3xl">{p.collaborate.title}</h2>
               <div className="mt-7 flex flex-col gap-3 xs:flex-row xs:flex-wrap">
-                <Button
-                  href={'https://docs.google.com/forms/d/e/1FAIpQLSc7I0uFaWnvl4fOpTjLCdPF8V7Qc8Jc4Sjh_zHG6Wd_Cxd-Jw/viewform?usp=publish-editor'}
-                  variant="sun"
-                  icon={Handshake}
-                  iconPosition="left"
-                >
-                  {p.collaborate.becomeSponsor.label}
-                </Button>
+                {apiEnabled ? (
+                  <Button onClick={() => setSponsorOpen(true)} variant="sun" icon={Handshake} iconPosition="left">
+                    {p.collaborate.becomeSponsor.label}
+                  </Button>
+                ) : (
+                  <Button
+                    href={'https://docs.google.com/forms/d/e/1FAIpQLSc7I0uFaWnvl4fOpTjLCdPF8V7Qc8Jc4Sjh_zHG6Wd_Cxd-Jw/viewform?usp=publish-editor'}
+                    variant="sun"
+                    icon={Handshake}
+                    iconPosition="left"
+                  >
+                    {p.collaborate.becomeSponsor.label}
+                  </Button>
+                )}
                 <Button href={site.brochurePdf} download variant="outline-light" icon={Download} iconPosition="left">
                   {p.collaborate.download}
                 </Button>
@@ -156,6 +169,7 @@ export default function Partners() {
         <PlumBlossom flip className="absolute bottom-5 right-0 w-40 sm:w-56" />
       </div>
       <PatternBorder />
+      {apiEnabled && <SponsorModal open={sponsorOpen} onClose={() => setSponsorOpen(false)} />}
     </section>
   );
 }
